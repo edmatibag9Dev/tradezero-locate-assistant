@@ -11,6 +11,7 @@ click Allow, then re-try the command.
 from __future__ import annotations
 
 import difflib
+import os
 import re
 import shutil
 import subprocess
@@ -53,15 +54,22 @@ NUMBER_WORDS = {
 }
 
 
-def record(wav_path: str, max_seconds: int = 8) -> bool:
-    """Record mic until ~1.4s of silence (or max_seconds). True on success."""
+def record(wav_path: str, max_seconds: int = 8, device: str | None = None) -> bool:
+    """Record mic until ~1.4s of silence (or max_seconds). True on success.
+
+    device: CoreAudio input name (e.g. "RØDE NT-USB Mini"); None = macOS
+    default input. A virtual default input (RØDE Connect, Loopback) feeds
+    pure silence while its app is closed, so pin the real mic in config.
+    """
     cmd = [
         REC, "-q", "-r", "16000", "-c", "1", wav_path,
         "trim", "0", str(max_seconds),
         "silence", "1", "0.1", "1.5%", "1", "1.4", "3%",
     ]
+    env = dict(os.environ, AUDIODEV=device) if device else None
     try:
-        subprocess.run(cmd, check=True, capture_output=True, timeout=max_seconds + 5)
+        subprocess.run(cmd, check=True, capture_output=True, timeout=max_seconds + 5,
+                       env=env)
         return True
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
         return False

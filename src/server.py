@@ -151,11 +151,13 @@ def _strip(p: dict) -> dict:
 def flow_listen(context: str) -> dict:
     """Record one utterance and act on it. context: 'command' | 'answer'."""
     wav = "/tmp/tz-locate-web.wav"
-    if not voice.record(wav):
-        return {"status": "mic_error"}
+    mic = CONFIG.get("mic_device") or None
+    mic_name = mic or "macOS default input"
+    if not voice.record(wav, device=mic):
+        return {"status": "mic_error", "mic": mic_name}
     text = voice.transcribe(wav)
     if not text:
-        return {"status": "heard_nothing"}
+        return {"status": "heard_nothing", "mic": mic_name}
     parsed = voice.parse_command(text)
     out = {"heard": text, "parsed": parsed}
 

@@ -54,12 +54,15 @@ SCRATCH_WAV = "/tmp/tz-locate-voice.wav"
 def listen() -> str:
     """Record one utterance and return its transcription ('' on failure)."""
     print("   🎤 listening ...")
-    if not voice.record(SCRATCH_WAV):
+    mic = CONFIG.get("mic_device") or None
+    if not voice.record(SCRATCH_WAV, device=mic):
         print("   (mic capture failed — is microphone access granted?)")
         return ""
     text = voice.transcribe(SCRATCH_WAV)
     if text:
         print(f"   heard: {text}")
+    else:
+        print(f"   (heard nothing from {mic or 'macOS default input'} — check mic_device in config.json)")
     return text
 
 

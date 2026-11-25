@@ -5,6 +5,19 @@ All notable changes to this project are documented here. Format follows
 Real quote logs (`logs/`), keys (`.env`), personal config (`config.json`), and the Whisper
 model binary (`models/`) are gitignored and never committed.
 
+## [1.7.1] — 2026-11-25
+
+### Fixed
+- **Voice commands silently ignored when the default input is virtual.** With RØDE Connect
+  closed, its "RØDE Connect System" input (the macOS default) sends pure silence; sox never
+  started recording, Whisper got an empty file, and the console showed nothing.
+
+### Added
+- `"mic_device"` in `config.json`: CoreAudio input name passed to sox as `AUDIODEV`
+  (empty = macOS default input). Used by both the web console and the terminal app.
+- The console now says "Heard nothing from <mic>" / "Mic capture failed on <mic>" instead of
+  showing nothing; `/api/listen` returns the mic name in those responses.
+
 ## [1.7.0] — 2026-10-30
 
 ### Added

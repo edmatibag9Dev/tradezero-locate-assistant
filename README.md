@@ -133,6 +133,11 @@ make it yours.
    are baked in. `--status` checks it, `--uninstall` removes it; output goes to
    `logs/console.log`. If the mic fails silently afterward, grant Microphone access to
    `python3`/`Python` in System Settings → Privacy & Security.
+8. **Pick the mic** (if the default input is virtual) — the console records from the macOS
+   default input. A virtual input (RØDE Connect, Loopback) sends silence while its app is
+   closed, so the console hears nothing. Set `"mic_device"` in `config.json` to the real
+   mic's name as shown in System Settings → Sound → Input (e.g. `"RØDE NT-USB Mini"`), then
+   restart the console. Empty means the macOS default.
 
 ### Update / refresh
 

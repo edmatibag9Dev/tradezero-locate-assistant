@@ -15,5 +15,6 @@
   },
 
   "speak": true,
+  "mic_device": "",
   "log_file": "logs/quotes.jsonl"
 }
