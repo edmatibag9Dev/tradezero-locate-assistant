@@ -43,6 +43,14 @@ STOPWORDS = {"OF", "THE", "A", "AN", "ON", "FOR", "TO", "AT", "IN", "SHARES",
              "SHARE", "STOCK", "LOCATE", "QUOTE", "GET", "ME", "PLEASE",
              "SELL", "BACK", "AND", "IT", "IS"}
 
+# Command words. Whatever comes before the last one is preamble ("I want to").
+VERBS = {"LOCATE", "QUOTE", "BORROW", "SELL", "BACK", "SELLBACK"}
+
+# The only words allowed to sit right next to a ticker. Any other neighbour
+# (including AT, AN, IT...) may be part of a ticker that was heard in pieces.
+CONNECTORS = VERBS | {"OF", "FOR", "THE", "ME", "GET", "PLEASE",
+                      "SHARE", "SHARES", "STOCK"}
+
 NUMBER_WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
     "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
@@ -104,6 +112,11 @@ def parse_number(tokens: list[str]) -> tuple[int | None, int]:
         w = tok.lower()
         if w not in NUMBER_WORDS:
             break
+        # "a" counts only in "a hundred" / "a thousand"; anywhere else it is
+        # a spelled letter ("five hundred A M C").
+        nxt = tokens[used + 1].lower() if used + 1 < len(tokens) else ""
+        if w == "a" and (current or total or nxt not in ("hundred", "thousand")):
+            break
         val = NUMBER_WORDS[w]
         if val in (100, 1000):
             current = max(current, 1) * val
@@ -117,31 +130,62 @@ def parse_number(tokens: list[str]) -> tuple[int | None, int]:
     return (total, used) if used and total > 0 else (None, 0)
 
 
+def split_pieces(words: list[str]) -> list[list[tuple[str, bool]]]:
+    """Group words into phrases of possible ticker pieces.
+
+    Runs of single letters are joined ('M','I','D','D' -> 'MIDD') and flagged
+    as spelled. Connector words and words too long to be a ticker end a phrase.
+    """
+    phrases: list[list[tuple[str, bool]]] = [[]]
+    run = ""
+    for w in words + [""]:  # the empty word flushes the last run
+        if len(w) == 1:
+            run += w
+            continue
+        if run:
+            phrases[-1].append((run, len(run) > 1))
+            run = ""
+        if w in CONNECTORS or len(w) > 5:
+            phrases.append([])
+        elif w:
+            phrases[-1].append((w, False))
+    return [p for p in phrases if p]
+
+
 def extract_ticker(tokens: list[str], watchlist: list[str]) -> str | None:
-    """Find the most likely ticker among the remaining tokens.
+    """Find the ticker among the remaining tokens, or None if unclear.
 
     Whisper usually merges spelled letters ('F R S X' -> 'FRSX'), but we also
-    re-join runs of single letters as a fallback. Watchlist gets fuzzy-match
-    priority; otherwise any 1-5 letter non-stopword token qualifies.
+    re-join runs of single letters, A and I included. A spelled ticker is
+    returned exactly as spelled or not at all. Pieces that touch each other
+    ('M IDD', 'MI DD') are never trimmed to one of them. Otherwise the watchlist
+    gets fuzzy-match priority, then any 1-5 letter non-stopword word.
     """
     cleaned = [re.sub(r"[^A-Za-z]", "", t).upper() for t in tokens]
-    cleaned = [t for t in cleaned if t]
+    after = 0
+    for i, w in enumerate(cleaned):
+        if w in VERBS:
+            after = i + 1
+    if not any(cleaned[after:]):
+        after = 0  # ticker said before the verb
+    # A digit left over may be a misheard letter ('M 1 D D'): don't skip it.
+    if any(re.search(r"\d", t) for t in tokens[after:]):
+        return None
 
-    # Re-join runs of single letters: ['F','R','S','X'] -> 'FRSX'
-    joined: list[str] = []
-    run = ""
-    for t in cleaned:
-        if len(t) == 1 and t not in ("A", "I"):
-            run += t
-        else:
-            if run:
-                joined.append(run)
-            run = ""
-            joined.append(t)
-    if run:
-        joined.append(run)
+    phrases = split_pieces([w for w in cleaned[after:] if w])
+    if any(len(p) > 1 for p in phrases):
+        return None
+    pieces = [p[0] for p in phrases]
+    spelled = [text for text, is_spelled in pieces if is_spelled]
+    # A spelled run or stray letter beside any other piece ('M for DD') is
+    # part of something heard in pieces, even across a connector word.
+    if len(pieces) > 1 and (spelled or any(len(t) == 1 for t, _ in pieces)):
+        return None
+    if spelled:
+        # no stopword filter, no fuzzy match
+        return spelled[0] if len(spelled[0]) <= 5 else None
 
-    candidates = [t for t in joined if 1 <= len(t) <= 5 and t not in STOPWORDS]
+    candidates = [t for t, _ in pieces if len(t) <= 5 and t not in STOPWORDS]
     # A lone letter is almost always a mishearing (Whisper turns garbled or
     # near-silent audio into "I" or "A"). Keep one-letter tickers only when they
     # are on the watchlist; otherwise report no ticker so the user is asked again.

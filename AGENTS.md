@@ -93,7 +93,9 @@ Rules an agent must preserve:
 1. **Input** (native Mac): push-to-talk records mic via sox `rec` until ~1.4 s silence;
    `whisper-cli` (base.en, on-device) transcribes; `voice.parse_command` maps to
    locate/accept/pass/inventory/sellback, merging spelled tickers ("F R S X"→"FRSX"),
-   parsing number words, fuzzy-matching `watchlist.txt`. One-letter tickers are dropped
+   parsing number words, fuzzy-matching `watchlist.txt` (not for spelled letters).
+   A ticker heard in pieces is never trimmed to one of them; the user is asked again.
+   One-letter tickers are dropped
    unless on the watchlist (Whisper turns garbled audio into "I"/"A"); the user is asked again.
 2. **Quote**: POST `/v1/api/accounts/locates/quote` (share count rounded up to a 100-multiple),
    then poll `/locates/history` (2 s + up to 4×2 s) until status 65 Offered or terminal.
@@ -154,7 +156,7 @@ Run before declaring a change done:
    sell-back ack, timestamps, account-ID scrub). Run on **Python 3.9** too — the Mac Studio's
    launchd job uses `/usr/bin/python3` (3.9).
    `python3 tests/test_dilution.py` — 41/41 (setup check; no network).
-2. `python3 tests/test_voice.py` — 33/33 (parser + synthetic TTS→Whisper→parse audio;
+2. `python3 tests/test_voice.py` — 134/134 (parser + synthetic TTS→Whisper→parse audio;
    needs `say`, `sox`, `whisper-cli`, and the model present).
 3. Mock CLI round trip: `printf 'locate 500 EXPN\nquit\n' | python3 src/app.py --mock`
    → EXPN auto-rejects.

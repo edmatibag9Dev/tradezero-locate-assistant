@@ -61,7 +61,37 @@ cases = [
     ("locate 300 MVIS", {"cmd": "locate", "qty": 300, "symbol": "MVIS"}),  # off-watchlist, 4 letters
     ("sell back 100 I", {"cmd": "unknown"}),
     ("what a nice day", {"cmd": "unknown"}),
+    ("locate F R S X 300", {"cmd": "locate", "qty": 300, "symbol": "FRSX"}),
+    ("FRSX locate 300", {"cmd": "locate", "qty": 300, "symbol": "FRSX"}),
+    ("I, I want to locate 200 FRSX please", {"cmd": "locate", "qty": 200, "symbol": "FRSX"}),
 ]
+
+# Spelled tickers are read in full (A and I used to cut them: MIDD -> DD).
+for sym in ("MIDD", "ABCD", "IBRX", "IONQ", "UPST", "MMAT", "SIRI", "MARA",
+            "AMC", "AAPL", "BIAF", "NVDA", "PLUG", "UAVS", "MU", "UM", "AI",
+            "IA", "FA", "CAN", "TO", "ME", "OF", "ON", "IT"):
+    spaced = " ".join(sym)
+    for text in (f"locate 200 {spaced}", f"locate 200 shares of {', '.join(sym)}.",
+                 f"locate {spaced} 200"):
+        cases.append((text, {"cmd": "locate", "qty": 200, "symbol": sym}))
+cases += [
+    ("locate 200 M. I. D. D.", {"cmd": "locate", "qty": 200, "symbol": "MIDD"}),
+    ("sell back 100 M A R A", {"cmd": "sellback", "qty": 100, "symbol": "MARA"}),
+    # "a" is a letter, not part of the quantity
+    ("locate five hundred A M C", {"cmd": "locate", "qty": 500, "symbol": "AMC"}),
+    ("locate a hundred A A P L", {"cmd": "locate", "qty": 100, "symbol": "AAPL"}),
+    # a spelled ticker is never fuzzy-matched onto a watchlist neighbour
+    ("locate 200 B O L", {"cmd": "locate", "qty": 200, "symbol": "BOL"}),
+    ("locate 200 B O L D X", {"cmd": "locate", "qty": 200, "symbol": "BOLDX"}),
+]
+# Pieces, extras or too many letters: ask again, never keep just part.
+for heard in ("A B C D E F", "M IDD", "MID D", "MI DD", "A MC", "I ONQ",
+              "AT LN", "F R S IT", "M you D D", "M 1 D D", "M1DD",
+              "M I of D D", "FRSX now", "F R S ON", "M for DD", "F R of SX",
+              "M of IDD"):
+    cases.append((f"locate 200 {heard}",
+                  {"cmd": "unknown",
+                   "hint": "ticker unclear — spell it, like F R S X"}))
 for text, want in cases:
     check(text, voice.parse_command(text, WATCHLIST), want)
 

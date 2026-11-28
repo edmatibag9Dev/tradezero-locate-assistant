@@ -29,6 +29,10 @@ make it yours.
   ticker: the console says "Didn't catch that: ticker unclear — spell it, like F R S X" and
   asks again instead of sending a quote. One-letter tickers still work when they are on
   `watchlist.txt`.
+- **No trimmed tickers** — a spelled ticker is read exactly as spelled, A and I included
+  ("M I D D" is MIDD), and is never fuzzy-matched to a watchlist name. If it arrives in pieces
+  ("M IDD"), with a stray digit or word beside it, or with more than five letters, you get the
+  same "ticker unclear" message and no quote is sent.
 - **Rule-gated approval** — ≥ $0.20/share auto-rejects (configurable); $0.10–$0.199 asks with
   a warning; below that just asks. Nothing is ever accepted without your explicit word.
 - **30-second countdown** — the accept window is visualized in the web console and enforced;
@@ -199,6 +203,11 @@ make it yours.
   8765 out of `tailscale funnel` and router port-forwarding.
 - One-letter tickers (e.g. F, T, X) are ignored by voice and by the console's command box
   unless they are on `watchlist.txt` — they are usually Whisper mishearings.
+- Words right next to the ticker, other than "shares", "stock", "of", "for", "please" and the
+  like, make it unclear: "locate 200 MVIS now" is asked again.
+- Whisper itself can lose or change a spoken letter before the parser sees it (a synthetic
+  "locate five hundred A A P L" was heard as "500 APL"). "locate 500 A I" can come through as
+  "500AI", which is answered with "no share quantity heard".
 - Request stats show spend **before** sell-back credits; the account row shows the net, but
   TradeZero's cash ledger can post a fee or credit a day late.
 - TradeZero's locate history covers the current trading day only. Account locates from days
@@ -225,6 +234,9 @@ make it yours.
 - **Push-to-talk focus:** no workaround yet; a global OS-level hotkey is on the roadmap.
 - **One-letter tickers:** add the symbol to `watchlist.txt`, or use the terminal UI's typed
   `locate <shares> <SYMBOL>`, which takes the symbol exactly as typed.
+- **Words beside the ticker:** end the command at the ticker, or put "shares of" before it.
+- **Misheard letters:** check the symbol read back before accepting; "pass" and repeat, or type
+  the ticker.
 - **Late ledger posts:** re-check the period the next day.
 - **Past-day account locates:** use the account row; keep the console running daily so
   `logs/platform_locates.jsonl` captures them going forward.

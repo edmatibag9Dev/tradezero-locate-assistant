@@ -5,6 +5,23 @@ All notable changes to this project are documented here. Format follows
 Real quote logs (`logs/`), keys (`.env`), personal config (`config.json`), and the Whisper
 model binary (`models/`) are gitignored and never committed.
 
+## [1.8.1] — 2026-11-28
+
+### Fixed
+- **Spelled tickers cut short.** "A" and "I" were left out when re-joining spelled letters and
+  the stray letters before them were dropped, so "locate 200 M I D D" quoted **DD** (also
+  "A B C D" → BCD, "I B R X" → BRX, "M M A T" → MM). All letters now join.
+- "five hundred A M C" read the "a" as part of the quantity (501 shares of MC). "a" now counts
+  only in "a hundred" / "a thousand".
+- Spelled tickers that are also filler words ("T O", "C A N", "O N", "A I") are now read.
+
+### Changed
+- A spelled ticker is never fuzzy-matched to the watchlist.
+- Ticker pieces ("M IDD", "MI DD"), a leftover digit ("M 1 D D"), more than five spelled
+  letters, or an extra word beside the ticker ("MVIS now") now answer "ticker unclear" instead
+  of quoting one piece.
+- `tests/test_voice.py`: 33 → 134 checks.
+
 ## [1.8.0] — 2026-11-28
 
 ### Added
