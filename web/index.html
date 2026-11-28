@@ -116,6 +116,32 @@
   .rep-sub { font: 600 12px Inter; color: var(--muted); text-transform: uppercase;
              letter-spacing: .06em; margin: 4px 0 8px; }
   .warnline { color: var(--warn-text); font-size: 12px; margin-top: 8px; }
+
+  /* setup check (shown only when Dilution Tracker is configured) */
+  #setup { display: none; }
+  .grid > div { min-width: 0; }
+  .scroll { overflow-x: auto; }
+  .dtc { display: none; }
+  body.has-dt th.dtc, body.has-dt td.dtc { display: table-cell; }
+  .setup-head { display: flex; align-items: baseline; gap: 10px; }
+  .setup-head h2 { margin: 0; } .setup-head .badge { margin-left: auto; }
+  .metric { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+  .metric .top { display: flex; align-items: center; justify-content: space-between; }
+  .metric .k { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase;
+               letter-spacing: .06em; }
+  .metric .v { font: 600 28px "IBM Plex Mono", monospace; }
+  .metric .s, .note { color: var(--muted); font-size: 12px; }
+  .note { margin-top: 10px; }
+  .ratings { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+  .rt { border-radius: 8px; padding: 8px; text-align: center; border: 1px solid var(--border); }
+  .rt span { display: block; font-size: 11px; color: var(--muted); } .rt b { font-size: 16px; }
+  .rt.High { background: var(--down-bg); } .rt.High b { color: var(--down); }
+  .rt.Medium { background: var(--warn-bg); } .rt.Medium b { color: var(--warn-text); }
+  .rt.Low { background: var(--up-bg); } .rt.Low b { color: var(--up); }
+  .linkbtn { width: 100%; margin-top: 10px; padding: 10px; font: 600 13px Inter; cursor: pointer;
+             border: 1px solid var(--brand-600); background: none; color: var(--brand-600);
+             border-radius: 8px; }
+  #inst td { font-size: 13px; }
 </style>
 </head>
 <body>
@@ -147,6 +173,8 @@
       </div>
     </div>
 
+    <div class="card" id="setup" aria-live="polite"></div>
+
     <div class="card">
       <h2>Type a command</h2>
       <form id="typed">
@@ -167,13 +195,15 @@
   <div>
     <div class="card">
       <h2>Today’s locates</h2>
-      <table>
+      <div class="scroll"><table>
         <thead><tr>
           <th>Time</th><th>Symbol</th><th class="num">Shares</th>
-          <th class="num">Rate/sh</th><th class="num">Total</th><th>Result</th>
+          <th class="num">Rate/sh</th><th class="num">Total</th>
+          <th class="num dtc">Cash mo</th><th class="num dtc">Float</th>
+          <th class="dtc" title="Offering ability / cash need">Offer / Need</th><th>Result</th>
         </tr></thead>
         <tbody id="hist"></tbody>
-      </table>
+      </table></div>
       <div id="summary"></div>
     </div>
 
@@ -240,7 +270,7 @@ function badge(result) {
 async function refreshHistory() {
   const { history, platform_error } = await api("/api/history");
   const tb = $("hist");
-  tb.innerHTML = history.length ? "" : `<tr><td colspan="6" class="empty">No locate activity yet today.</td></tr>`;
+  tb.innerHTML = history.length ? "" : `<tr><td colspan="9" class="empty">No locate activity yet today.</td></tr>`;
   let accepted = 0, spent = 0;
   for (const h of history) {
     if (h.result === "ACCEPTED") { accepted++; spent += h.total || 0; }
@@ -251,12 +281,140 @@ async function refreshHistory() {
       <td class="num">${h.qty ?? ""}</td>
       <td class="num">${h.rate != null ? rateFmt(h.rate) : "—"}</td>
       <td class="num">${h.total != null ? money(h.total) : "—"}</td>
+      <td class="num dtc">${esc(runwayFmt(h.dt?.runway_mo))}</td>
+      <td class="num dtc">${h.dt?.float_m != null ? esc(h.dt.float_m) + "M" : "—"}</td>
+      <td class="dtc">${h.dt?.offering || h.dt?.need
+        ? esc(h.dt.offering || "—") + " / " + esc(h.dt.need || "—") : "—"}</td>
       <td>${badge(h.result || "")}</td></tr>`;
   }
   $("summary").innerHTML = (platform_error ? `<div class="warnline">${platform_error}</div>` : "") +
     `<strong>${history.filter(h => !String(h.result || "").startsWith("SELLBACK")).length}</strong> quotes today · ` +
     `<strong>${accepted}</strong> accepted · ` +
     `<strong>${money(spent)}</strong> spent on locates`;
+}
+
+// --- setup check (Dilution Tracker) — display only, never accepts or passes ---
+let setupSymbol = null, setupOffer = null, setupSeq = 0;  // seq drops stale replies
+const esc = x => String(x ?? "").replace(/[&<>"']/g, c =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const chip = (cls, text) => `<span class="badge ${cls}">${text}</span>`;
+const WHY = { not_covered: "not in Dilution Tracker coverage",
+  limit: "monthly or per-minute limit reached", bad_key: "API key refused",
+  not_in_plan: "not included in your API plan", error: "could not reach Dilution Tracker" };
+
+function runwayFmt(m) { return m == null ? "—" : m >= 100 ? "100+" : String(m); }
+function millions(x) { return x == null ? "—" : (x < 0 ? "-$" : "$") + Math.abs(x).toFixed(1) + "M"; }
+function compact(x) {
+  const a = Math.abs(x);
+  return a >= 1e6 ? (x / 1e6).toFixed(1) + "M" : a >= 1e3 ? (x / 1e3).toFixed(0) + "K" : String(x);
+}
+function metric(label, badgeHtml, body) {
+  return `<div class="metric"><div class="top"><div class="k">${label}</div>${badgeHtml}</div>${body}</div>`;
+}
+function failed(label, part) {
+  return metric(label, chip("b-warn", "check manually"),
+    `<div class="s">No data: ${WHY[part.status] || WHY.error}.</div>`);
+}
+function setupFrame(symbol, head, body) {
+  $("setup").style.display = "block";
+  $("setup").innerHTML = `<div class="setup-head"><h2>Setup check · ${esc(symbol)}</h2>${head}</div>${body}
+    <div class="note">Cash, float and two dilution ratings only, from Dilution Tracker.
+    Check the rest of your plan yourself.</div>`;
+}
+
+function cashBlock(c, verdict, rules) {
+  if (c.status !== "ok") return failed("Cash position", c);
+  const badges = { pass: chip("b-acc", "pass"), pass_negative: chip("b-acc", "pass · negative cash"),
+    fail: chip("b-rej", "fail"), unknown: chip("b-warn", "check manually") };
+  const limit = rules.cash_runway_max_months;
+  const line = [c.runway_mo != null ? `<strong>${esc(runwayFmt(c.runway_mo))} months runway</strong>`
+                  : "no runway estimate",
+    limit != null ? `(plan: under ${esc(limit)})` : "",
+    c.burn_m != null ? `· quarterly op. cash flow ${millions(c.burn_m)}` : "",
+    c.reported ? `· last report ${esc(c.reported)}` : ""].join(" ");
+  return metric("Cash position (estimate)", badges[verdict] || "",
+    `<div class="v">${millions(c.cash_m)}</div><div class="s">${line}</div>`);
+}
+function floatBlock(f, verdict, rules) {
+  if (f.status !== "ok") return failed("Float", f);
+  const badges = { preferred: chip("b-acc", "preferred"),
+    not_preferred: chip("b-warn", "above preference"), unknown: chip("b-warn", "check manually") };
+  const limit = rules.float_preferred_max_m;
+  return metric("Float", badges[verdict] || "",
+    `<div class="v">${f.float_m != null ? esc(f.float_m) + "M" : "—"}</div>` +
+    (limit != null ? `<div class="s">Plan: prefer under ${esc(limit)}M (preference, not a gate)</div>` : ""));
+}
+function ratingBlock(r) {
+  if (r.status !== "ok") return failed("Dilution rating", r);
+  const box = (label, v) => `<div class="rt ${esc(v || "")}"><span>${label}</span><b>${esc(v || "—")}</b></div>`;
+  return metric("Dilution rating", chip("b-pass", "info only"),
+    `<div class="ratings">${box("Offering ability", r.offering)}${box("Cash need", r.need)}</div>`);
+}
+
+async function loadSetup(symbol, key) {
+  setupFrame(symbol, chip("b-info", "loading"),
+    `<div class="note">Waiting for Dilution Tracker. Accept and Pass work as normal.</div>`);
+  let d;
+  try { d = await api(`/api/dilution?symbol=${encodeURIComponent(symbol)}`); }
+  catch { d = { error: true }; }
+  if (key !== setupSeq) return;  // a newer quote replaced this one
+  const retry = `<button class="linkbtn" id="btn-setup-retry">Retry</button>`;
+  if (d.error) {
+    setupFrame(symbol, chip("b-warn", "check manually"),
+      `<div class="note">Setup data unavailable.</div>${retry}`);
+    $("btn-setup-retry").onclick = () => loadSetup(symbol, key);
+    return;
+  }
+  const v = d.verdict || {}, rules = d.rules || {};
+  const head = v.cash === "fail" ? chip("b-rej", "cash gate: fail")
+    : v.cash && v.cash.startsWith("pass") ? chip("b-acc", "cash gate: pass")
+    : v.cash === "unknown" ? chip("b-warn", "check manually") : "";
+  const again = [d.cash, d.float, d.rating].some(p => !["ok", "not_covered"].includes(p.status));
+  setupFrame(symbol, head, cashBlock(d.cash, v.cash, rules) + floatBlock(d.float, v.float, rules) +
+    ratingBlock(d.rating) + (again ? retry : "") +
+    `<button class="linkbtn" id="btn-inst">Show dilutive instruments (counts toward monthly limit)</button><div id="inst"></div>`);
+  if (again) $("btn-setup-retry").onclick = () => loadSetup(symbol, key);
+  $("btn-inst").onclick = () => loadInstruments(symbol, key);
+}
+
+async function loadInstruments(symbol, key) {
+  const btn = $("btn-inst"), box = $("inst");
+  btn.disabled = true;
+  let d;
+  try { d = await api(`/api/dilution/instruments?symbol=${encodeURIComponent(symbol)}`); }
+  catch { d = { status: "error" }; }
+  if (key !== setupSeq || !box.isConnected) return;
+  if (d.status !== "ok") {
+    btn.disabled = false;
+    box.innerHTML = `<div class="warnline">No instruments: ${WHY[d.status] || WHY.error}.</div>`;
+    return;
+  }
+  btn.style.display = "none";
+  const amount = i => i.amount == null ? "—"
+    : i.unit === "shares" ? compact(i.amount) + " sh" : "$" + compact(i.amount);
+  const rows = d.items.map(i => `<tr><td title="${esc(i.name)}">${esc(i.kind)}${
+      i.price != null ? ` @ $${esc(i.price)}` : ""}</td>
+    <td class="num">${esc(amount(i))}</td>
+    <td>${i.color === "red" ? chip("b-rej", "can dilute now") : chip("b-warn", "not yet")}</td></tr>`);
+  box.innerHTML = (rows.length ? `<table style="margin-top:10px"><tbody>${rows.join("")}</tbody></table>`
+      : `<div class="note">No live instruments listed.</div>`) +
+    `<div class="note">${d.inactive} inactive not shown${d.quota
+      ? ` · ${esc(d.quota.used)} of ${esc(d.quota.limit)} instrument tickers used this month` : ""}</div>`;
+}
+
+function showSetup(s) {
+  document.body.classList.toggle("has-dt", !!s.dilution);
+  const symbol = s.dilution ? s.setup_symbol : null;
+  if (!symbol) { setupSymbol = null; setupSeq++; $("setup").style.display = "none"; return; }
+  const offer = s.pending?.quoteReqID || null;
+  // load for a new ticker, and again when a later offer arrives for the same one
+  const fresh = symbol !== setupSymbol;
+  const reoffered = !fresh && offer && setupOffer && offer !== setupOffer;
+  if (fresh) setupOffer = null;
+  if (offer) setupOffer = offer;
+  if (!fresh && !reoffered) return;
+  setupSymbol = symbol;
+  loadSetup(symbol, ++setupSeq);
 }
 
 // --- locate cost report (reads logs/quotes.jsonl via /api/report) ---------
@@ -359,6 +517,7 @@ async function pollState() {
       `auto-reject ≥ $${s.rules.auto_reject_at_per_share.toFixed(2)}/sh · ` +
       `warn ≥ $${s.rules.warn_at_per_share.toFixed(2)}/sh`;
     showPending(s.pending);
+    showSetup(s);
   } catch {}
 }
 

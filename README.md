@@ -51,6 +51,12 @@ make it yours.
   so 7- and 30-day reports keep them after TradeZero's same-day history rolls over.
 - **Posted locate money** — the cost report's top row reads the account's cash ledger for the
   chosen period: locate fees charged, sell-back credits, overnight borrow charges, and the net.
+- **Setup check** (optional, web console) — for each ticker quoted, a panel under the quote
+  shows Dilution Tracker's estimated cash position and months of runway, float, offering
+  ability and cash need; dilutive instruments load on click. Set your own thresholds to add
+  pass / fail and preference labels. The values are saved with the quote and shown in
+  **Today's locates**. Display only: it never blocks, accepts or re-prices a locate, and the
+  quote does not wait for it. Missing data reads "check manually", never pass.
 - **Spoken read-back** — price per share and total cost announced via macOS speech.
 - **Locate inventory + sell-back** — see held locates; sell unused shares back for credit.
 - **End-of-day sweep** — one action refunds ALL unused locate shares: the console button
@@ -83,6 +89,7 @@ make it yours.
 | `src/tz_api.py` | TradeZero REST client (locate endpoints only, no dependencies) |
 | `src/mock_api.py` | Offline mock client with fixed practice symbols |
 | `src/rules.py` | Approval rule engine |
+| `src/dt_api.py` | Dilution Tracker read-only client, daily cache and threshold labels (setup check) |
 | `src/access.py` | Who may use the console: this Mac, home network, Tailscale (`allowed_networks`) |
 | `src/report.py` | Locate-cost report: aggregates the quote log + account locate rows; summarizes the cash ledger |
 | `src/voice.py` | Mic capture, on-device Whisper transcription, command parser |
@@ -90,7 +97,7 @@ make it yours.
 | `config.example.json` | Config template — copy to `config.json` (gitignored) |
 | `.env.example` | API key template — copy to `.env` (gitignored) |
 | `watchlist.txt` | Tickers the voice parser prioritizes; edit each morning |
-| `tests/` | Rule-band tests, network allow-list tests, locate-cost report tests, synthetic TTS→Whisper→parse audio tests |
+| `tests/` | Rule-band tests, network allow-list tests, locate-cost report tests, setup check tests, synthetic TTS→Whisper→parse audio tests |
 | `samples/quotes.sample.jsonl` | Example of the quote log format |
 | `CLAUDE.md` | Claude Code session guide (imports AGENTS.md; deploy steps, money rules) |
 | `AGENTS.md` / `llms.txt` / `SPEC-locate-workflow.md` / `BUILD-PLAN.md` | Agent + contract docs |
@@ -139,6 +146,13 @@ make it yours.
    mic's name as shown in System Settings → Sound → Input (e.g. `"RØDE NT-USB Mini"`), then
    restart the console. Empty means the macOS default.
 
+9. **Setup check** (optional) — get a key at dilutiontracker.com → Settings → API Key (a
+   Premium subscription includes a limited API plan). Put it in `.env` as `DT_API_KEY=…`, and
+   optionally set thresholds in `config.json`:
+   `"dilution": {"cash_runway_max_months": N, "float_preferred_max_m": N}` (months; millions of
+   shares). Restart the console. Try it first without a key: `--mock` shows invented data for
+   `CHEP`, `MIDD`, `WARN` and `EXPN`; any other ticker reads "not in coverage".
+
 ### Update / refresh
 
 - **Daily:** refresh `watchlist.txt` with the day's gap-up candidates before the open.
@@ -161,6 +175,10 @@ make it yours.
   of 100, offers expire in **30 seconds**, rate limit 10 req/s on order endpoints.
 - **Whisper model** — `ggml-base.en.bin` from the official whisper.cpp repository on Hugging
   Face (downloaded by `setup.sh`; all transcription is on-device).
+- **Dilution Tracker API** (optional) — https://docs.dilutiontracker.com/v2/ at
+  `https://api.dilutiontracker.com`, key sent in the `x-api-key` header. Read-only routes:
+  cash position, float, dilution rating, dilutive instruments. Answers are cached for the day
+  in `logs/dilution_cache.json` (gitignored).
 - Quote history is generated locally in `logs/quotes.jsonl` (gitignored; see `samples/`).
 
 ## Known Limitations
@@ -188,6 +206,11 @@ make it yours.
   the account row (cash ledger) still includes their dollars.
 - Log lines written before the `mode` field existed (very early builds) appear only under
   the report's **All** mode filter.
+- Setup check: monthly plan limits count distinct tickers, and every ticker quoted in the web
+  console uses one each for cash, float and rating. Instrument limits are the tightest.
+- Setup check: Dilution Tracker covers small caps only, has no short interest route used here,
+  and its cash figure is an estimate. The terminal app has no panel.
+- Setup check: a quote logged before the lookup finishes has no saved values.
 - macOS only (uses `say`, sox/coreaudio, Homebrew).
 
 ## Workarounds
@@ -206,6 +229,10 @@ make it yours.
 - **Past-day account locates:** use the account row; keep the console running daily so
   `logs/platform_locates.jsonl` captures them going forward.
 - **Pre-`mode` log lines:** select **All** in the report's mode filter to include them.
+- **Setup check limits:** open instruments only for tickers you are seriously considering.
+- **Setup check gaps:** read the rest of your plan's checks on the source sites; confirm a cash
+  figure that decides a trade against the filing.
+- **Late lookups:** no workaround; the panel still shows the values.
 - **macOS only:** no workaround.
 
 ## Build Notes
@@ -227,4 +254,4 @@ make it yours.
 accounts. This tool never places orders and never accepts a locate without your explicit
 confirmation.*
 
-*Last updated: 2026-10-30*
+*Last updated: 2026-11-28*

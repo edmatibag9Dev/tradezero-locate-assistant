@@ -14,6 +14,11 @@
     "max_attempts": 4
   },
 
+  "dilution": {
+    "cash_runway_max_months": null,
+    "float_preferred_max_m": null
+  },
+
   "speak": true,
   "mic_device": "",
   "log_file": "logs/quotes.jsonl"

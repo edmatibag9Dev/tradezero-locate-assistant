@@ -35,6 +35,7 @@ locates REST API → rule gate → spoken/web read-back, with every quote logged
 | `src/tz_api.py` | yes | TradeZero REST client — locate endpoints only, stdlib urllib. |
 | `src/mock_api.py` | yes | Same interface, no network; fixed rule-band symbols for practice. |
 | `src/rules.py` | yes | The approval rule engine (auto-reject / warn / ask). |
+| `src/dt_api.py` | yes | Dilution Tracker read-only client, daily cache, threshold labels (setup check). Display only. |
 | `src/voice.py` | yes | Mic record (sox), transcription (whisper-cli), command parser. |
 | `src/app.py` | yes | Terminal UI — typed or `--voice` push-to-talk loop. |
 | `src/server.py` | yes | Localhost web console (stdlib http.server) + JSON API. |
@@ -45,6 +46,7 @@ locates REST API → rule gate → spoken/web read-back, with every quote logged
 | `tests/test_rules.py` | yes | Rule-band boundary tests. |
 | `tests/test_access.py` | yes | Allow-list tests (private ranges, Tailscale, public, Funnel). |
 | `tests/test_report.py` | yes | Locate-cost report aggregation + filter tests. |
+| `tests/test_dilution.py` | yes | Setup check verdicts, shaping, caching and error tests (no network). |
 | `tests/test_voice.py` | yes | Parser tests + TTS→Whisper→parse end-to-end audio tests. |
 | `samples/quotes.sample.jsonl` | yes | Reference log so the repo previews without real data. |
 | `config.json` | **no (gitignored)** | Holds the owner's real account ID. |
@@ -77,6 +79,12 @@ Rules an agent must preserve:
   `/locates/history` (48 New → 50 Filled, or 56 Rejected / 52 Canceled). After
   `report.merge_rows`, `SELLBACK_PENDING` = not yet processed, `SELLBACK_SENT` = processed.
   For sell-backs the account's state always wins over the app's row.
+- Quote rows may carry `dt`: `{"cash_m", "runway_mo", "float_m", "offering", "need"}`, any
+  subset, as cached when the line was written (setup check). Never wait for it before logging.
+- The setup check is display only: it must not feed `rules.py`, delay a quote, or trigger
+  accept / cancel / sell. Missing data is "unknown", never a pass. Real thresholds stay in the
+  gitignored `config.json` (`"dilution"`); the example keeps them `null`. Never commit real
+  Dilution Tracker responses — mock data is invented.
 - `logs/platform_locates.jsonl` (account rows, `"source": "platform"`) uses the same fields;
   its extra result value is `CANCELED`. One line per (`quoteReqID`, `result`); append-only.
 
@@ -145,6 +153,7 @@ Run before declaring a change done:
    `python3 tests/test_report.py` — 65/65 (cost-report totals, filters, account rows, cash ledger,
    sell-back ack, timestamps, account-ID scrub). Run on **Python 3.9** too — the Mac Studio's
    launchd job uses `/usr/bin/python3` (3.9).
+   `python3 tests/test_dilution.py` — 41/41 (setup check; no network).
 2. `python3 tests/test_voice.py` — 33/33 (parser + synthetic TTS→Whisper→parse audio;
    needs `say`, `sox`, `whisper-cli`, and the model present).
 3. Mock CLI round trip: `printf 'locate 500 EXPN\nquit\n' | python3 src/app.py --mock`

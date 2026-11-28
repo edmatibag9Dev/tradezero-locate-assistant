@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import access
+import dt_api
 import report
 import rules
 import voice
@@ -35,6 +36,8 @@ ACCEPT_WINDOW_S = 30
 LOCK = threading.Lock()
 PENDING: dict | None = None   # the currently offered quote awaiting accept/pass
 BUSY = threading.Lock()       # serializes mic + quote flows
+DILUTION: dt_api.DilutionService | None = None  # setup check; None = not configured
+SETUP_SYMBOL: str | None = None                 # last ticker quoted, shown in the panel
 
 
 def load_env() -> None:
@@ -61,6 +64,10 @@ def log_quote(record: dict) -> None:
     path.parent.mkdir(exist_ok=True)
     record["ts"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     record["mode"] = MODE
+    if DILUTION and not str(record.get("result", "")).startswith("SELLBACK"):
+        seen = DILUTION.snapshot(record.get("symbol", ""))  # cache only, never waits
+        if seen:
+            record["dt"] = seen
     with path.open("a") as f:
         f.write(json.dumps(record) + "\n")
 
@@ -73,8 +80,11 @@ def fmt_rate(rate: float) -> str:
 # --- flows ----------------------------------------------------------------
 
 def flow_locate(qty: int, symbol: str) -> dict:
-    global PENDING
+    global PENDING, SETUP_SYMBOL
     symbol = symbol.upper()
+    SETUP_SYMBOL = symbol
+    if DILUTION:
+        DILUTION.prefetch(symbol)  # background: never delays the quote
     import math
     rounded = max(100, math.ceil(qty / 100) * 100)
     quote_req_id = f"Q-{symbol}-{uuid.uuid4().hex[:8].upper()}"
@@ -377,7 +387,9 @@ class Handler(BaseHTTPRequestHandler):
                     pending = {**_strip(p), "warn": p["warn"],
                                "expires_in": round(remaining, 1)}
             self._json({"mode": MODE, "rules": CONFIG["rules"],
-                        "pending": pending, "busy": BUSY.locked()})
+                        "pending": pending, "busy": BUSY.locked(),
+                        "dilution": DILUTION is not None,
+                        "setup_symbol": SETUP_SYMBOL})
         elif self.path == "/api/history":
             self._json(merged_today())
         elif self.path.startswith("/api/report"):
@@ -398,6 +410,19 @@ class Handler(BaseHTTPRequestHandler):
                                 extra_rows=extra)
             out["account"] = account_cash(days)
             self._json(out)
+        elif self.path.startswith("/api/dilution"):
+            from urllib.parse import parse_qs, urlparse
+            url = urlparse(self.path)
+            symbol = (parse_qs(url.query).get("symbol") or [""])[0]
+            if url.path not in ("/api/dilution", "/api/dilution/instruments"):
+                return self._json({"error": "not found"}, 404)
+            if DILUTION is None:
+                return self._json({"error": "setup check is not configured"}, 404)
+            if not symbol:
+                return self._json({"error": "symbol is required"}, 400)
+            look = (DILUTION.summary if url.path == "/api/dilution"
+                    else DILUTION.instruments)
+            self._json({**look(symbol), "rules": DILUTION.rules})
         elif self.path == "/api/inventory":
             try:
                 self._json({"inventory": CLIENT.inventory()})
@@ -464,8 +489,22 @@ def lan_ip() -> str:
         s.close()
 
 
+def dilution_service(mode: str) -> dt_api.DilutionService | None:
+    """Mock mode uses invented data and never calls out. Live mode needs
+    DT_API_KEY in .env; without it the console runs as before."""
+    import os
+    rules = CONFIG.get("dilution") or {}
+    if mode == "mock":
+        return dt_api.DilutionService(dt_api.MockDilutionClient(), rules)
+    key = os.environ.get("DT_API_KEY", "").strip()
+    if not key:
+        return None
+    cache = (ROOT / CONFIG["log_file"]).parent / "dilution_cache.json"
+    return dt_api.DilutionService(dt_api.DilutionClient(key), rules, cache)
+
+
 def main() -> None:
-    global CLIENT, MODE
+    global CLIENT, MODE, DILUTION
     load_env()
     MODE = "mock" if "--mock" in sys.argv else CONFIG["mode"]
     port = 8765
@@ -476,6 +515,7 @@ def main() -> None:
         CLIENT = MockTradeZeroClient()
     else:
         CLIENT = TradeZeroClient(CONFIG["base_url"], CONFIG["account_id"])
+    DILUTION = dilution_service(MODE)
 
     host = "127.0.0.1"
     if "--lan" in sys.argv:

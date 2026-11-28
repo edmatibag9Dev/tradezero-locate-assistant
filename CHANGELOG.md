@@ -5,6 +5,19 @@ All notable changes to this project are documented here. Format follows
 Real quote logs (`logs/`), keys (`.env`), personal config (`config.json`), and the Whisper
 model binary (`models/`) are gitignored and never committed.
 
+## [1.8.0] — 2026-11-28
+
+### Added
+- **Setup check** (`src/dt_api.py`, optional): for each ticker quoted in the web console, a
+  panel shows Dilution Tracker's estimated cash and runway, float, offering ability and cash
+  need. Dilutive instruments load on click. Needs `DT_API_KEY` in `.env`; mock mode uses
+  invented data. Display only — it never changes the rate rules or accepts a locate.
+- Optional `"dilution"` thresholds in `config.json` add pass / fail and preference labels.
+- `GET /api/dilution?symbol=` and `GET /api/dilution/instruments?symbol=`.
+- Quote log rows may carry a `dt` object (what was cached when the line was written), shown as
+  three new columns in **Today's locates**.
+- `tests/test_dilution.py`.
+
 ## [1.7.1] — 2026-11-25
 
 ### Fixed
