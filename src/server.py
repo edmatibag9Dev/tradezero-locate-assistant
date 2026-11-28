@@ -389,6 +389,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"mode": MODE, "rules": CONFIG["rules"],
                         "pending": pending, "busy": BUSY.locked(),
                         "dilution": DILUTION is not None,
+                        "dilution_auto": DILUTION.auto if DILUTION else None,
                         "setup_symbol": SETUP_SYMBOL})
         elif self.path == "/api/history":
             self._json(merged_today())
@@ -413,16 +414,23 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/api/dilution"):
             from urllib.parse import parse_qs, urlparse
             url = urlparse(self.path)
-            symbol = (parse_qs(url.query).get("symbol") or [""])[0]
+            query = parse_qs(url.query)
+            symbol = (query.get("symbol") or [""])[0]
+            if DILUTION and url.path == "/api/dilution/usage":
+                return self._json(DILUTION.usage())
             if url.path not in ("/api/dilution", "/api/dilution/instruments"):
                 return self._json({"error": "not found"}, 404)
             if DILUTION is None:
                 return self._json({"error": "setup check is not configured"}, 404)
             if not symbol:
                 return self._json({"error": "symbol is required"}, 400)
-            look = (DILUTION.summary if url.path == "/api/dilution"
-                    else DILUTION.instruments)
-            self._json({**look(symbol), "rules": DILUTION.rules})
+            if url.path == "/api/dilution":
+                # lookup=1 is the panel's button: fetch even with auto off
+                asked = True if query.get("lookup") == ["1"] else None
+                found = DILUTION.summary(symbol, fetch=asked)
+            else:
+                found = DILUTION.instruments(symbol)
+            self._json({**found, "rules": DILUTION.rules})
         elif self.path == "/api/inventory":
             try:
                 self._json({"inventory": CLIENT.inventory()})
@@ -471,6 +479,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(flow_answer(False))
             elif self.path == "/api/sweep":
                 self._json(flow_sweep())
+            elif self.path == "/api/dilution/auto":
+                if DILUTION is None:
+                    return self._json({"error": "setup check is not configured"}, 404)
+                on = payload.get("on")
+                if not isinstance(on, bool):
+                    return self._json({"error": "on must be true or false"}, 400)
+                saved = DILUTION.set_auto(on)
+                self._json({"auto": DILUTION.auto, "saved": saved})
             else:
                 self._json({"error": "not found"}, 404)
         except TradeZeroError as e:
@@ -499,8 +515,10 @@ def dilution_service(mode: str) -> dt_api.DilutionService | None:
     key = os.environ.get("DT_API_KEY", "").strip()
     if not key:
         return None
-    cache = (ROOT / CONFIG["log_file"]).parent / "dilution_cache.json"
-    return dt_api.DilutionService(dt_api.DilutionClient(key), rules, cache)
+    logs = (ROOT / CONFIG["log_file"]).parent
+    return dt_api.DilutionService(dt_api.DilutionClient(key), rules,
+                                  logs / "dilution_cache.json",
+                                  settings_path=logs / "dilution_settings.json")
 
 
 def main() -> None:

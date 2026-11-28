@@ -61,6 +61,12 @@ make it yours.
   pass / fail and preference labels. The values are saved with the quote and shown in
   **Today's locates**. Display only: it never blocks, accepts or re-prices a locate, and the
   quote does not wait for it. Missing data reads "check manually", never pass.
+- **Ticker count** (with the setup check) — a card shows distinct tickers used this month
+  against your plan's limit for rating, instruments, cash position and float, and when it
+  resets. It turns amber at 80% and red at the limit.
+- **Auto lookup switch** — turn it off to save your monthly tickers: quotes then make no
+  Dilution Tracker call, and a **Look up** button in the panel fetches only the tickers you
+  choose. The setting is shared by every device and survives restarts.
 - **Spoken read-back** — price per share and total cost announced via macOS speech.
 - **Locate inventory + sell-back** — see held locates; sell unused shares back for credit.
 - **End-of-day sweep** — one action refunds ALL unused locate shares: the console button
@@ -181,7 +187,7 @@ make it yours.
   Face (downloaded by `setup.sh`; all transcription is on-device).
 - **Dilution Tracker API** (optional) — https://docs.dilutiontracker.com/v2/ at
   `https://api.dilutiontracker.com`, key sent in the `x-api-key` header. Read-only routes:
-  cash position, float, dilution rating, dilutive instruments. Answers are cached for the day
+  cash position, float, dilution rating, dilutive instruments, and plan usage. Answers are cached for the day
   in `logs/dilution_cache.json` (gitignored).
 - Quote history is generated locally in `logs/quotes.jsonl` (gitignored; see `samples/`).
 

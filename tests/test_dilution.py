@@ -121,5 +121,74 @@ with tempfile.TemporaryDirectory() as d:
           dt_api.DilutionService(c, RULES, path).summary("WARN")["float"]["float_m"], 1.9)
     check("cache rewritten", "WARN" in json.loads(path.read_text()), True)
 
+# usage count
+c = Counting()
+s = dt_api.DilutionService(c, RULES)
+
+
+def used(label):
+    return next(r["used"] for r in s.usage()["rows"] if r["label"] == label)
+
+
+check("nothing used yet", used("Dilution rating"), 0)
+s.summary("WARN")
+check("count refreshes after a lookup", used("Dilution rating"), 1)
+check("instruments not counted by summary", used("Instruments"), 0)
+s.instruments("WARN")
+check("instruments counted on request", used("Instruments"), 1)
+s.summary("WARN")
+check("cached ticker not recounted", used("Float"), 1)
+s.summary("ZZZZ")
+check("uncovered ticker not counted", used("Float"), 1)
+shaped = dt_api.shape_usage({"tier": "pro", "endpoints": [
+    {"path": "/v2/float/:ticker"},
+    {"path": "/v2/dilution/instruments/:ticker",
+     "quota": {"used": 50, "limit": 50, "extraTickers": {"remaining": 3}}}]})
+rows = {r["label"]: r for r in shaped["rows"]}
+check("no quota means no cap", (rows["Float"]["included"], rows["Float"]["limit"]), (True, None))
+check("route outside the plan", rows["Cash position"]["included"], False)
+check("extra tickers reported", rows["Instruments"]["extra"], 3)
+
+
+class Broken(Counting):
+    def usage(self):
+        raise dt_api.DilutionError(429, "x")
+
+
+check("usage limit reported", dt_api.DilutionService(Broken(), RULES).usage(), {"status": "limit"})
+
+# auto lookup switch
+c = Counting()
+s = dt_api.DilutionService(c, RULES)
+check("auto is on by default", s.auto, True)
+s.set_auto(False)
+s.prefetch("WARN")
+r = s.summary("WARN")
+check("off: no API call", c.calls, [])
+check("off: parts say off", [r[k]["status"] for k in ("cash", "float", "rating")], ["off"] * 3)
+check("off: never passes", r["verdict"], {"cash": "unknown", "float": "unknown"})
+check("off: nothing to log", s.snapshot("WARN"), None)
+check("asked: looks up", (s.summary("WARN", fetch=True)["cash"]["status"], len(c.calls)), ("ok", 3))
+check("off: cached answer still shown",
+      (s.summary("WARN")["float"]["float_m"], len(c.calls)), (1.9, 3))
+s.instruments("WARN")
+check("off: instruments still work on request", len(c.calls), 4)
+s.set_auto(True)
+s.summary("MIDD")
+check("back on: looks up", len(c.calls), 7)
+
+with tempfile.TemporaryDirectory() as d:
+    path = Path(d) / "settings.json"
+    s = dt_api.DilutionService(Counting(), RULES, settings_path=path)
+    check("setting saved", s.set_auto(False), True)
+    check("off survives a restart",
+          dt_api.DilutionService(Counting(), RULES, settings_path=path).auto, False)
+    path.write_text("[]")
+    check("bad settings file means on",
+          dt_api.DilutionService(Counting(), RULES, settings_path=path).auto, True)
+    unwritable = dt_api.DilutionService(Counting(), RULES, settings_path=Path(d))
+    check("unsaved change still applies", (unwritable.set_auto(False), unwritable.auto),
+          (False, False))
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

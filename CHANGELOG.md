@@ -5,6 +5,18 @@ All notable changes to this project are documented here. Format follows
 Real quote logs (`logs/`), keys (`.env`), personal config (`config.json`), and the Whisper
 model binary (`models/`) are gitignored and never committed.
 
+## [1.9.0] — 2026-11-28
+
+### Added
+- **Dilution Tracker ticker count** card: tickers used and the monthly limit for rating,
+  instruments, cash position and float, with the reset time. Read from the account
+  (`GET /v2/me/usage`, which uses no quota), so use outside the console is included.
+- `GET /api/dilution/usage`.
+- **Auto lookup switch** on the same card. Off: quoting a ticker makes no lookup; today's
+  cached answers still show, and a **Look up** button fetches on request. Saved in
+  `logs/dilution_settings.json`, so it survives restarts and applies to every device.
+- `POST /api/dilution/auto` (`{"on": true|false}`).
+
 ## [1.8.1] — 2026-11-28
 
 ### Fixed

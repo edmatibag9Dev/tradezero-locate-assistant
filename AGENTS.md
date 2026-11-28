@@ -79,6 +79,8 @@ Rules an agent must preserve:
   `/locates/history` (48 New → 50 Filled, or 56 Rejected / 52 Canceled). After
   `report.merge_rows`, `SELLBACK_PENDING` = not yet processed, `SELLBACK_SENT` = processed.
   For sell-backs the account's state always wins over the app's row.
+- Auto lookup off (`logs/dilution_settings.json`, `POST /api/dilution/auto`) means a quote must
+  make no Dilution Tracker call; only an explicit panel click may. Keep it that way.
 - Quote rows may carry `dt`: `{"cash_m", "runway_mo", "float_m", "offering", "need"}`, any
   subset, as cached when the line was written (setup check). Never wait for it before logging.
 - The setup check is display only: it must not feed `rules.py`, delay a quote, or trigger
@@ -155,7 +157,7 @@ Run before declaring a change done:
    `python3 tests/test_report.py` — 65/65 (cost-report totals, filters, account rows, cash ledger,
    sell-back ack, timestamps, account-ID scrub). Run on **Python 3.9** too — the Mac Studio's
    launchd job uses `/usr/bin/python3` (3.9).
-   `python3 tests/test_dilution.py` — 41/41 (setup check; no network).
+   `python3 tests/test_dilution.py` — 64/64 (setup check; no network).
 2. `python3 tests/test_voice.py` — 134/134 (parser + synthetic TTS→Whisper→parse audio;
    needs `say`, `sox`, `whisper-cli`, and the model present).
 3. Mock CLI round trip: `printf 'locate 500 EXPN\nquit\n' | python3 src/app.py --mock`

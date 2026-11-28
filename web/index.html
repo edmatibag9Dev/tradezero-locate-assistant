@@ -142,6 +142,21 @@
              border: 1px solid var(--brand-600); background: none; color: var(--brand-600);
              border-radius: 8px; }
   #inst td { font-size: 13px; }
+  #usage { display: none; }
+  .urow { display: flex; justify-content: space-between; font-size: 14px; margin-top: 8px; }
+  .meter { height: 5px; background: var(--raised); border-radius: 3px; overflow: hidden; }
+  .meter div { height: 100%; background: var(--brand); }
+  .meter div.high { background: var(--warn-text); }
+  .meter div.full { background: var(--down); }
+  .switch { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            font-size: 14px; font-weight: 600; cursor: pointer; margin-bottom: 6px; }
+  .switch input { appearance: none; width: 40px; height: 22px; border-radius: 999px;
+                  background: var(--border); position: relative; cursor: pointer; }
+  .switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px;
+                         height: 16px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .switch input:checked { background: var(--brand); }
+  .switch input:checked::after { left: 21px; }
+  .switch input:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
 </style>
 </head>
 <body>
@@ -189,6 +204,14 @@
       <button id="btn-sweep" style="margin-top:12px;width:100%;padding:12px;font:600 14px Inter;
         border:1px solid var(--brand-600);background:none;color:var(--brand-600);
         border-radius:8px;cursor:pointer;">Sell back all unused (S)</button>
+    </div>
+
+    <div class="card" id="usage">
+      <h2>Dilution Tracker tickers</h2>
+      <label class="switch"><span id="auto-label">Auto lookup</span>
+        <input type="checkbox" role="switch" id="auto"></label>
+      <div class="note" id="auto-note" style="margin:0 0 6px"></div>
+      <div id="usage-body" class="empty">—</div>
     </div>
   </div>
 
@@ -300,7 +323,8 @@ const esc = x => String(x ?? "").replace(/[&<>"']/g, c =>
 const chip = (cls, text) => `<span class="badge ${cls}">${text}</span>`;
 const WHY = { not_covered: "not in Dilution Tracker coverage",
   limit: "monthly or per-minute limit reached", bad_key: "API key refused",
-  not_in_plan: "not included in your API plan", error: "could not reach Dilution Tracker" };
+  not_in_plan: "not included in your API plan", off: "not looked up (auto lookup is off)",
+  error: "could not reach Dilution Tracker" };
 
 function runwayFmt(m) { return m == null ? "—" : m >= 100 ? "100+" : String(m); }
 function millions(x) { return x == null ? "—" : (x < 0 ? "-$" : "$") + Math.abs(x).toFixed(1) + "M"; }
@@ -312,7 +336,8 @@ function metric(label, badgeHtml, body) {
   return `<div class="metric"><div class="top"><div class="k">${label}</div>${badgeHtml}</div>${body}</div>`;
 }
 function failed(label, part) {
-  return metric(label, chip("b-warn", "check manually"),
+  return metric(label, part.status === "off" ? chip("b-pass", "not looked up")
+      : chip("b-warn", "check manually"),
     `<div class="s">No data: ${WHY[part.status] || WHY.error}.</div>`);
 }
 function setupFrame(symbol, head, body) {
@@ -351,29 +376,41 @@ function ratingBlock(r) {
     `<div class="ratings">${box("Offering ability", r.offering)}${box("Cash need", r.need)}</div>`);
 }
 
-async function loadSetup(symbol, key) {
+async function loadSetup(symbol, key, lookup) {
   setupFrame(symbol, chip("b-info", "loading"),
     `<div class="note">Waiting for Dilution Tracker. Accept and Pass work as normal.</div>`);
   let d;
-  try { d = await api(`/api/dilution?symbol=${encodeURIComponent(symbol)}`); }
+  try { d = await api(`/api/dilution?symbol=${encodeURIComponent(symbol)}${lookup ? "&lookup=1" : ""}`); }
   catch { d = { error: true }; }
   if (key !== setupSeq) return;  // a newer quote replaced this one
   const retry = `<button class="linkbtn" id="btn-setup-retry">Retry</button>`;
   if (d.error) {
     setupFrame(symbol, chip("b-warn", "check manually"),
       `<div class="note">Setup data unavailable.</div>${retry}`);
-    $("btn-setup-retry").onclick = () => loadSetup(symbol, key);
+    $("btn-setup-retry").onclick = () => loadSetup(symbol, key, lookup);
     return;
   }
   const v = d.verdict || {}, rules = d.rules || {};
+  const parts = [d.cash, d.float, d.rating];
+  const instButton = `<button class="linkbtn" id="btn-inst">Show dilutive instruments (counts toward monthly limit)</button><div id="inst"></div>`;
+  const lookUp = `<button class="linkbtn" id="btn-lookup">Look up ${esc(symbol)} (counts toward monthly limits)</button>`;
+  if (parts.every(p => p.status === "off")) {  // nothing cached and auto lookup off
+    setupFrame(symbol, chip("b-pass", "not looked up"),
+      `<div class="note">Auto lookup is off.</div>${lookUp}${instButton}`);
+    $("btn-lookup").onclick = () => loadSetup(symbol, key, true);
+    $("btn-inst").onclick = () => loadInstruments(symbol, key);
+    return;
+  }
   const head = v.cash === "fail" ? chip("b-rej", "cash gate: fail")
     : v.cash && v.cash.startsWith("pass") ? chip("b-acc", "cash gate: pass")
     : v.cash === "unknown" ? chip("b-warn", "check manually") : "";
-  const again = [d.cash, d.float, d.rating].some(p => !["ok", "not_covered"].includes(p.status));
+  refreshUsage();
+  const missing = parts.some(p => p.status === "off");
+  const again = parts.some(p => !["ok", "not_covered", "off"].includes(p.status));
   setupFrame(symbol, head, cashBlock(d.cash, v.cash, rules) + floatBlock(d.float, v.float, rules) +
-    ratingBlock(d.rating) + (again ? retry : "") +
-    `<button class="linkbtn" id="btn-inst">Show dilutive instruments (counts toward monthly limit)</button><div id="inst"></div>`);
-  if (again) $("btn-setup-retry").onclick = () => loadSetup(symbol, key);
+    ratingBlock(d.rating) + (again ? retry : "") + (missing ? lookUp : "") + instButton);
+  if (again) $("btn-setup-retry").onclick = () => loadSetup(symbol, key, true);
+  if (missing) $("btn-lookup").onclick = () => loadSetup(symbol, key, true);
   $("btn-inst").onclick = () => loadInstruments(symbol, key);
 }
 
@@ -383,6 +420,7 @@ async function loadInstruments(symbol, key) {
   let d;
   try { d = await api(`/api/dilution/instruments?symbol=${encodeURIComponent(symbol)}`); }
   catch { d = { status: "error" }; }
+  refreshUsage();
   if (key !== setupSeq || !box.isConnected) return;
   if (d.status !== "ok") {
     btn.disabled = false;
@@ -402,8 +440,57 @@ async function loadInstruments(symbol, key) {
       ? ` · ${esc(d.quota.used)} of ${esc(d.quota.limit)} instrument tickers used this month` : ""}</div>`;
 }
 
+async function refreshUsage() {
+  if ($("usage").style.display !== "block") return;
+  const box = $("usage-body");
+  let u;
+  try { u = await api("/api/dilution/usage"); } catch { u = { status: "error" }; }
+  if (u.status !== "ok") {
+    box.innerHTML = `<div class="warnline">Count unavailable: ${WHY[u.status] || WHY.error}.</div>`;
+    return;
+  }
+  const row = r => {
+    const text = !r.included ? "not in plan" : r.limit == null ? "no cap" : `${r.used} / ${r.limit}`;
+    const share = r.included && r.limit ? Math.min(1, r.used / r.limit) : null;
+    return `<div class="urow"><span>${esc(r.label)}</span><span class="num">${esc(text)}${
+        r.extra ? ` + ${esc(r.extra)} extra` : ""}</span></div>` +
+      (share == null ? "" : `<div class="meter"><div class="${share >= 1 ? "full" : share >= .8 ? "high" : ""}"
+        style="width:${share * 100}%"></div></div>`);
+  };
+  const resets = u.resets
+    ? new Date(u.resets).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+    : null;
+  box.className = "";
+  box.innerHTML = u.rows.map(row).join("") +
+    `<div class="note">Distinct tickers this month · ${esc(u.tier || "")} plan${
+      resets ? ` · resets ${esc(resets)}` : ""}. Includes use outside this console.</div>`;
+}
+
+let autoSaving = false;
+function paintAuto(on) {
+  $("auto").checked = on;
+  $("auto-label").textContent = `Auto lookup: ${on ? "on" : "off"}`;
+  $("auto-note").textContent = on ? "Each quoted ticker is looked up."
+    : "Quotes use no lookups. Use the button in the setup check.";
+}
+$("auto").onchange = async () => {
+  const want = $("auto").checked;
+  autoSaving = true;
+  let r;
+  try { r = await api("/api/dilution/auto", { on: want }); } catch { r = {}; }
+  autoSaving = false;
+  paintAuto(typeof r.auto === "boolean" ? r.auto : !want);
+  if (typeof r.auto !== "boolean") $("auto-note").textContent = "Could not change the setting.";
+  else if (!r.saved) $("auto-note").textContent = "Changed, but not saved for the next restart.";
+};
+
 function showSetup(s) {
+  if (s.dilution && !autoSaving && $("auto").checked !== s.dilution_auto) paintAuto(s.dilution_auto);
+  if (s.dilution && !$("auto-note").textContent) paintAuto(s.dilution_auto);
   document.body.classList.toggle("has-dt", !!s.dilution);
+  const was = $("usage").style.display === "block";
+  $("usage").style.display = s.dilution ? "block" : "none";
+  if (s.dilution && !was) refreshUsage();
   const symbol = s.dilution ? s.setup_symbol : null;
   if (!symbol) { setupSymbol = null; setupSeq++; $("setup").style.display = "none"; return; }
   const offer = s.pending?.quoteReqID || null;
@@ -598,6 +685,7 @@ setInterval(pollState, 1000);
 setInterval(refreshHistory, 5000);
 setInterval(refreshReport, 15000);
 setInterval(refreshInventory, 15000);
+setInterval(refreshUsage, 60000);
 </script>
 </body>
 </html>

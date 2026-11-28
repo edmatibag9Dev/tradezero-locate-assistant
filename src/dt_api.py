@@ -33,6 +33,14 @@ INSTRUMENTS = {
 }
 
 
+# Routes this console uses, in the order the usage card lists them.
+USAGE_ROUTES = (("/v2/dilution/ratings/:ticker", "Dilution rating"),
+                ("/v2/dilution/instruments/:ticker", "Instruments"),
+                ("/v2/cash-position/:ticker", "Cash position"),
+                ("/v2/float/:ticker", "Float"))
+USAGE_TTL_S = 60
+
+
 class DilutionError(RuntimeError):
     def __init__(self, status: int | None, message: str):
         super().__init__(message)
@@ -73,6 +81,9 @@ class DilutionClient:
     def rating(self, symbol: str) -> dict:
         return self._get(f"/v2/dilution/ratings/{symbol}")[0]
 
+    def usage(self) -> dict:
+        return self._get("/v2/me/usage")[0]  # costs no ticker quota
+
     def instruments(self, symbol: str) -> tuple[dict, dict | None]:
         body, headers = self._get(f"/v2/dilution/instruments/{symbol}")
         h = {k.lower(): v for k, v in headers.items()}
@@ -93,27 +104,42 @@ class MockDilutionClient:
         "EXPN": (42.5, 31.0, -4.1, 14.8, "Low", "Low"),
     }
 
+    LIMITS = {"/v2/dilution/ratings/:ticker": 20, "/v2/dilution/instruments/:ticker": 10,
+              "/v2/cash-position/:ticker": 100, "/v2/float/:ticker": 100}
+
+    def usage(self) -> dict:
+        used = getattr(self, "_used", {})
+        return {"tier": "mock", "resetsAt": "2026-12-01T00:00:00.000Z", "endpoints": [
+            {"path": path, "quota": {"used": len(used.get(path, ())), "limit": limit}}
+            for path, limit in self.LIMITS.items()]}
+
+    def _counted(self, path: str, symbol: str):
+        row = self._row(symbol)  # raises first: an uncovered ticker is never counted
+        self.__dict__.setdefault("_used", {}).setdefault(path, set()).add(symbol)
+        return row
+
     def _row(self, symbol: str):
         if symbol not in self.DATA:
             raise DilutionError(404, "Ticker not in coverage")
         return self.DATA[symbol]
 
     def cash_position(self, symbol: str) -> dict:
-        cash, runway, burn = self._row(symbol)[:3]
+        cash, runway, burn = self._counted("/v2/cash-position/:ticker", symbol)[:3]
         return {"ticker": symbol, "hasEstCurrentCash": True, "estCurrentCash": cash,
                 "monthsCashRunway": runway, "quarterlyOperatingCashflow": burn,
                 "lastReportedCashDate": "2026-09-30"}
 
     def float_shares(self, symbol: str) -> dict:
-        return {"ticker": symbol, "float": self._row(symbol)[3]}
+        row = self._counted("/v2/float/:ticker", symbol)
+        return {"ticker": symbol, "float": row[3]}
 
     def rating(self, symbol: str) -> dict:
-        row = self._row(symbol)
+        row = self._counted("/v2/dilution/ratings/:ticker", symbol)
         return {"ticker": symbol, "hasValidRating": True,
                 "offeringAbilityRating": row[4], "cashNeedRating": row[5]}
 
     def instruments(self, symbol: str) -> tuple[dict, dict | None]:
-        self._row(symbol)
+        self._counted("/v2/dilution/instruments/:ticker", symbol)
         return {"ticker": symbol, "instruments": [
             {"securityType": "atm", "securityName": "Mock ATM", "cardColor": "red",
              "remainingAtmCapacity": 4_200_000},
@@ -172,6 +198,22 @@ def shape_instruments(raw: dict) -> dict:
     return {"items": items, "inactive": inactive}
 
 
+def shape_usage(raw: dict) -> dict:
+    """Distinct tickers used this month. limit None = no monthly cap;
+    a route the plan lacks is listed with "included": False."""
+    routes = {e.get("path"): e for e in raw.get("endpoints") or []}
+    rows = []
+    for path, label in USAGE_ROUTES:
+        route = routes.get(path)
+        quota = (route or {}).get("quota") or {}
+        extra = quota.get("extraTickers") or {}
+        rows.append({"label": label, "included": route is not None,
+                     "used": _number(quota.get("used")),
+                     "limit": _number(quota.get("limit")),
+                     "extra": _number(extra.get("remaining"))})
+    return {"tier": raw.get("tier"), "resets": raw.get("resetsAt"), "rows": rows}
+
+
 def judge(parts: dict, rules: dict) -> dict:
     """Compare values with the owner's thresholds (config.json "dilution").
     None = no threshold set. "unknown" = no value: never treated as a pass."""
@@ -209,7 +251,8 @@ class DilutionService:
     KEEP = ("ok", "not_covered")  # anything else is retried on the next request
 
     def __init__(self, client, rules: dict | None = None,
-                 cache_path: Path | None = None, today=None):
+                 cache_path: Path | None = None, today=None,
+                 settings_path: Path | None = None):
         self.client = client
         self.rules = rules or {}
         self._path = cache_path
@@ -217,6 +260,11 @@ class DilutionService:
         self._lock = threading.Lock()
         self._symbol_locks: dict[str, threading.Lock] = {}
         self._cache = self._read()
+        self._settings_path = settings_path
+        self.auto = self._read_auto()  # False: look up only when asked
+        self._usage: tuple[float, dict] | None = None
+        self._usage_stale = 0  # bumped by each lookup that may have used a ticker
+        self._usage_seen = -1
 
     def _read(self) -> dict:
         if self._path is None or not self._path.exists():
@@ -226,6 +274,27 @@ class DilutionService:
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
+
+    def _read_auto(self) -> bool:
+        if self._settings_path is None or not self._settings_path.exists():
+            return True
+        try:
+            return json.loads(self._settings_path.read_text()).get("auto") is not False
+        except (OSError, ValueError, AttributeError):
+            return True
+
+    def set_auto(self, on: bool) -> bool:
+        """Turn automatic lookups on or off. Returns False if it could not be
+        saved (the choice then lasts only until the console restarts)."""
+        self.auto = bool(on)
+        if self._settings_path is None:
+            return True
+        try:
+            self._settings_path.parent.mkdir(exist_ok=True)
+            self._settings_path.write_text(json.dumps({"auto": self.auto}))
+            return True
+        except OSError:
+            return False
 
     def _day_cache(self, symbol: str) -> dict:
         """This symbol's entry for today (yesterday's answers are dropped)."""
@@ -260,7 +329,10 @@ class DilutionService:
         except Exception:  # unexpected response shape must not break the console
             return {"status": "error"}
 
-    def summary(self, symbol: str) -> dict:
+    def summary(self, symbol: str, fetch: bool | None = None) -> dict:
+        """`fetch` None follows the auto setting. Without it only today's cached
+        answers are returned; the rest read "off" and no API call is made."""
+        fetch = self.auto if fetch is None else fetch
         symbol = symbol.upper()
         if not TICKER.match(symbol):
             parts = {name: {"status": "not_covered"} for name, _, _ in self.PARTS}
@@ -273,6 +345,9 @@ class DilutionService:
                 if name in cache:
                     got[name] = cache[name]
                     continue
+                if not fetch:
+                    got[name] = {"status": "off"}
+                    continue
                 t = threading.Thread(
                     target=lambda n=name, m=method, s=shape:
                         got.__setitem__(n, self._fetch(symbol, m, s)), daemon=True)
@@ -280,6 +355,8 @@ class DilutionService:
                 threads.append(t)
             for t in threads:
                 t.join()
+            if threads:
+                self._usage_stale += 1
             fresh = {n: v for n, v in got.items()
                      if n not in cache and v["status"] in self.KEEP}
             if fresh:
@@ -288,7 +365,10 @@ class DilutionService:
         return {"symbol": symbol, **got, "verdict": judge(got, self.rules)}
 
     def prefetch(self, symbol: str) -> None:
-        """Start a lookup without waiting, so a quote is never delayed."""
+        """Start a lookup without waiting, so a quote is never delayed.
+        Does nothing while automatic lookups are off."""
+        if not self.auto:
+            return
         threading.Thread(target=self.summary, args=(symbol,), daemon=True).start()
 
     def snapshot(self, symbol: str) -> dict | None:
@@ -318,8 +398,25 @@ class DilutionService:
                     result = {"status": _problem(e)}
                 except Exception:
                     result = {"status": "error"}
+                self._usage_stale += 1
                 if result["status"] not in self.KEEP:
                     return {"symbol": symbol, **result}
                 cache["instruments"] = result
                 self._save()
             return {"symbol": symbol, **cache["instruments"]}
+
+    def usage(self) -> dict:
+        """Dilution Tracker's own count, so use from other tools (its MCP server,
+        scripts) is included. Re-read after a lookup, otherwise once a minute."""
+        stale = self._usage_stale
+        cached = self._usage
+        if cached and stale == self._usage_seen and time.time() - cached[0] < USAGE_TTL_S:
+            return cached[1]
+        try:
+            result = {"status": "ok", **shape_usage(self.client.usage())}
+        except DilutionError as e:
+            result = {"status": _problem(e)}
+        except Exception:
+            result = {"status": "error"}
+        self._usage, self._usage_seen = (time.time(), result), stale
+        return result
